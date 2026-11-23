@@ -189,3 +189,26 @@ def test_t2b_eksport_prawdziwym_skryptem_bez_pominiec(tmp_path):
     with zipfile.ZipFile(out) as z:
         dok = z.read('word/document.xml').decode('utf-8')
     assert '<m:oMath' in dok and '<w:tbl>' in dok
+
+
+@na_wykonawcy
+def test_t2b_kontrakt_typografia_z_eksporterem(tmp_path):
+    """Regresja 23.11.2026 („⬇ DOCX”: HTTP 500): typografia.py w katalogu EXPORT zostal
+    podmieniony na wersje bez apply(), a export_to_docx.py nadal ja wola (naglowek i akapit
+    z krotkimi slowami). Kontrakt: modul ma apply(), a eksport takiego .md konczy sie kodem 0."""
+    r = subprocess.run([sys.executable, '-c',
+                        'import typografia; assert callable(typografia.apply)'],
+                       capture_output=True, text=True, cwd=EKSPORT, timeout=60,
+                       env=dict(ENV, PYTHONPATH=EKSPORT))
+    assert r.returncode == 0, r.stderr[-800:]
+    md = tmp_path / 'k.md'
+    md.write_text('# Warunki w tym i na wytrzymalosc\n\nKot a i w domu oraz pies.\n',
+                  encoding='utf-8')
+    out = tmp_path / 'k.docx'
+    r = subprocess.run([sys.executable, str(Path(EKSPORT) / 'export_to_docx.py'), str(md),
+                        '-o', str(out), '--base-dir', str(tmp_path)],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace',
+                       cwd=EKSPORT, env=ENV, timeout=240)
+    assert r.returncode == 0, r.stderr[-1500:]
+    with zipfile.ZipFile(out) as z:
+        assert 'word/document.xml' in z.namelist()
