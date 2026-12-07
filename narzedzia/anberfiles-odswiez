@@ -2,7 +2,7 @@
 # Odświeżenie klonów tylko do odczytu, które AnberFiles pokazuje na Jarvisie:
 #   <baza>/vault      (repozytorium backup-asystent-ai)
 #   <baza>/wykonawca  (repozytorium jarwis-wykonawca)
-# git pull --ff-only z limitem 120 s na repozytorium. Wypis: „r: przed -> po".
+# git fetch (limit 120 s) + reset --hard na origin (lustro, bez pracy lokalnej) na repozytorium. Wypis: „r: przed -> po".
 # Uruchamia go anberfiles-vault.timer (co 15 min) jako użytkownik anberfiles.
 # ANBERFILES_BAZA — katalog bazowy (domyślnie /srv/anberfiles).
 # Po udanym pullu tools/czas_z_gita.py przywraca czasy modyfikacji plików z historii
@@ -23,8 +23,16 @@ for r in vault wykonawca; do
         KOD=1
         continue
     fi
-    if ! wynik="$(timeout 120 git -C "$k" pull --ff-only -q 2>&1)"; then
-        echo "$r: BŁĄD — git pull (limit 120 s): $wynik" >&2
+    # Klon jest LUSTREM tylko do odczytu (nikt w nim nie pracuje), wiec po pobraniu zrownujemy go
+    # z origin twardo. `git pull --ff-only` blokowal sie na lokalnych zmianach w indeksie i jednostka
+    # padala co 15 min (alarmy-wykonawca A1, 07.12.2026: klon vault stal na commicie z 27.10).
+    if ! wynik="$(timeout 120 git -C "$k" fetch -q origin 2>&1)"; then
+        echo "$r: BŁĄD — git fetch (limit 120 s): $wynik" >&2
+        KOD=1
+        continue
+    fi
+    if ! wynik="$(git -C "$k" reset --hard -q '@{u}' 2>&1)"; then
+        echo "$r: BŁĄD — git reset --hard na origin: $wynik" >&2
         KOD=1
         continue
     fi

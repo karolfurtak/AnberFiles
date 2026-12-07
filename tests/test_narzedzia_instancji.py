@@ -214,3 +214,38 @@ def test_bez_adresow_ip_i_hasel(plik):
               if a not in ('0.0.0.0', '127.0.0.1', '192.168.0.0', '100.64.0.0')]
     assert reszta == [], reszta
     assert not re.search(r'SERVER_PASS=\S', t)
+
+
+@tylko_linux
+@pytest.mark.skipif(shutil.which('git') is None, reason='brak git')
+def test_odswiez_klon_z_zabrudzonym_indeksem(tmp_path):
+    """07.12.2026 (alarmy-wykonawca A1): klon-lustro z zatwierdzonymi (staged) zmianami blokowal
+    `git pull --ff-only` (182 awarie jednostki). Lustro ma sie zrownac z origin bez wzgledu na stan lokalny."""
+    def git(*a, cwd=None):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a],
+                       cwd=cwd, check=True, capture_output=True)
+    baza = tmp_path / 'srv'
+    for r in ('vault', 'wykonawca'):
+        zrodlo = tmp_path / f'{r}-zrodlo'
+        git('init', '-q', str(zrodlo))
+        (zrodlo / 'a.txt').write_text('1', encoding='utf-8')
+        git('add', '.', cwd=zrodlo)
+        git('commit', '-qm', 'pierwszy', cwd=zrodlo)
+        git('clone', '-q', str(zrodlo), str(baza / r))
+        (zrodlo / 'a.txt').write_text('2', encoding='utf-8')
+        git('commit', '-qam', 'drugi', cwd=zrodlo)
+    # zabrudzenie: lokalna, zatwierdzona do indeksu zmiana pliku, ktory zmienil sie tez w zrodle
+    (baza / 'vault' / 'a.txt').write_text('lokalna', encoding='utf-8')
+    git('add', 'a.txt', cwd=baza / 'vault')
+    (baza / 'vault' / 'smiec.txt').write_text('nieśledzony', encoding='utf-8')
+    env = dict(os.environ, ANBERFILES_BAZA=str(baza), ANBERFILES_PYTHON=sys.executable,
+               ANBERFILES_KOD=str(REPO))
+    r = subprocess.run(['sh', str(ODSWIEZ)], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert (baza / 'vault' / 'a.txt').read_text(encoding='utf-8') == '2'
+    assert re.search(r'vault: [0-9a-f]{7,} -> [0-9a-f]{7,}', r.stdout), r.stdout
+    # zrodlo niedostepne: fetch zawodzi -> kod 1 i komunikat (nie cichy sukces)
+    (tmp_path / 'vault-zrodlo').rename(tmp_path / 'vault-zrodlo-przeniesione')
+    r = subprocess.run(['sh', str(ODSWIEZ)], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1
+    assert 'vault' in r.stderr and 'BŁĄD' in r.stderr
