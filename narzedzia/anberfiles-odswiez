@@ -26,12 +26,21 @@ for r in vault wykonawca; do
     # Klon jest LUSTREM tylko do odczytu (nikt w nim nie pracuje), wiec po pobraniu zrownujemy go
     # z origin twardo. `git pull --ff-only` blokowal sie na lokalnych zmianach w indeksie i jednostka
     # padala co 15 min (alarmy-wykonawca A1, 07.12.2026: klon vault stal na commicie z 27.10).
-    if ! wynik="$(timeout 120 git -C "$k" fetch -q origin 2>&1)"; then
+    # gc.auto=0 / maintenance.auto=false: fetch nie uruchamia w tle porzadkowania, ktore trzyma .git/HEAD.lock
+    # (alarmy-wykonawca A1, 07.12.2026 21:46: reset trafial na HEAD.lock). Reset ponawiamy 4 razy co 1 s.
+    if ! wynik="$(timeout 120 git -c gc.auto=0 -c maintenance.auto=false -C "$k" fetch -q origin 2>&1)"; then
         echo "$r: BŁĄD — git fetch (limit 120 s): $wynik" >&2
         KOD=1
         continue
     fi
-    if ! wynik="$(git -C "$k" reset --hard -q '@{u}' 2>&1)"; then
+    n=0
+    while :; do
+        wynik="$(git -C "$k" reset --hard -q '@{u}' 2>&1)" && break
+        n=$((n + 1))
+        [ "$n" -ge 4 ] && break
+        sleep 1
+    done
+    if [ "$n" -ge 4 ]; then
         echo "$r: BŁĄD — git reset --hard na origin: $wynik" >&2
         KOD=1
         continue

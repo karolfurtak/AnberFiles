@@ -249,3 +249,41 @@ def test_odswiez_klon_z_zabrudzonym_indeksem(tmp_path):
     r = subprocess.run(['sh', str(ODSWIEZ)], env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 1
     assert 'vault' in r.stderr and 'BŁĄD' in r.stderr
+
+
+def test_odswiez_klon_chwilowa_blokada_head_lock(tmp_path):
+    """07.12.2026 (alarmy-wykonawca A1, druga przyczyna): reset trafial na chwilowy .git/HEAD.lock
+    (inny proces git w klonie) i jednostka padala. Chwilowa blokada ma byc przeczekana (ponowienia),
+    a blokada stala ma dac kod 1 z komunikatem, nie cichy sukces."""
+    import threading, time
+    def git(*a, cwd=None):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a],
+                       cwd=cwd, check=True, capture_output=True)
+    baza = tmp_path / 'srv'
+    for r in ('vault', 'wykonawca'):
+        zrodlo = tmp_path / f'{r}-zrodlo'
+        git('init', '-q', str(zrodlo))
+        (zrodlo / 'a.txt').write_text('1', encoding='utf-8')
+        git('add', '.', cwd=zrodlo)
+        git('commit', '-qm', 'pierwszy', cwd=zrodlo)
+        git('clone', '-q', str(zrodlo), str(baza / r))
+        (zrodlo / 'a.txt').write_text('2', encoding='utf-8')
+        git('commit', '-qam', 'drugi', cwd=zrodlo)
+    env = dict(os.environ, ANBERFILES_BAZA=str(baza), ANBERFILES_PYTHON=sys.executable,
+               ANBERFILES_KOD=str(REPO))
+    blokada = baza / 'vault' / '.git' / 'HEAD.lock'
+    blokada.write_text('', encoding='utf-8')
+    t = threading.Thread(target=lambda: (time.sleep(1.5), blokada.rename(blokada.with_name('HEAD.zwolniona'))))
+    t.start()
+    r = subprocess.run(['sh', str(ODSWIEZ)], env=env, capture_output=True, text=True, timeout=120)
+    t.join()
+    assert r.returncode == 0, r.stderr
+    assert (baza / 'vault' / 'a.txt').read_text(encoding='utf-8') == '2'
+    # blokada stala -> po ponowieniach kod 1 i komunikat
+    zrodlo = tmp_path / 'vault-zrodlo'
+    (zrodlo / 'a.txt').write_text('3', encoding='utf-8')
+    git('commit', '-qam', 'trzeci', cwd=zrodlo)
+    blokada.write_text('', encoding='utf-8')
+    r = subprocess.run(['sh', str(ODSWIEZ)], env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 1
+    assert 'vault' in r.stderr and 'BŁĄD' in r.stderr
