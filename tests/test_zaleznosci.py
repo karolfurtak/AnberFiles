@@ -61,3 +61,28 @@ def test_narzedzia_dev_bez_wlaczenia_listy_glownej():
     dev = (REPO / 'requirements-dev.txt').read_text(encoding='utf-8')
     wiersze = [ln.split('#', 1)[0].strip() for ln in dev.splitlines()]
     assert not any(w.startswith(('-r', '--requirement', '-c')) for w in wiersze)
+
+
+def _python_joba_lint(tekst: str) -> tuple:
+    """Workflow CI → wersja Pythona joba `lint` jako (major, minor)."""
+    blok = re.search(r'^  lint:\n(.*?)(?=^  \S)', tekst, re.S | re.M).group(1)
+    m = re.search(r"python-version:\s*'?(\d+)\.(\d+)", blok)
+    assert m, 'job lint bez python-version'
+    return int(m.group(1)), int(m.group(2))
+
+
+def test_audyt_ci_na_pythonie_z_poprawionymi_wersjami():
+    """Audyt pip-audit w CI czyta wpisy requirements.txt zgodne ze znacznikami
+    interpretera joba lint. Na 3.10 trafiały tam pillow 12.3.0 i soupsieve 2.10
+    (CVE bez poprawki dla 3.10; poprawki wymagają 3.11+) → czerwony lint na
+    każdym pushu. Job lint musi działać na Pythonie >= 3.11; 3.10 (Anbernic)
+    pozostaje w macierzy testów."""
+    wf = (REPO / '.github' / 'workflows' / 'ci.yml').read_text(encoding='utf-8')
+    assert _python_joba_lint(wf) >= (3, 11)
+    assert "python: '3.10'" in wf  # kompatybilność z konsolą Anbernic zostaje
+
+
+def test_kontrola_lint_na_3_10_wykryty():
+    """Kontrola rozróżniająca: dawny kształt joba lint (3.10) → poniżej progu."""
+    stary = "jobs:\n  lint:\n    steps:\n      - with:\n          python-version: '3.10'\n  testy:\n    x: 1\n"
+    assert _python_joba_lint(stary) < (3, 11)
